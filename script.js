@@ -45,6 +45,7 @@ const AOSManager = (() => {
 
     if (typeof window.AOS === 'undefined') {
       console.warn('[AOS] AOS library not loaded.');
+      clearAOSAttributes(); // the cards start hidden, so show them without the animation
       return;
     }
 
@@ -86,6 +87,16 @@ window.addEventListener('DOMContentLoaded', () => {
   AOSManager.handleAOSByScreenSize();
 });
 
+// Let Enter and Space work on elements that act as buttons
+function activateWithKeyboard(element) {
+    element.addEventListener('keydown', (e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
+            e.preventDefault();
+            element.click();
+        }
+    });
+}
+
 // Color Game 
 const body = document.querySelector('body')
 const colorInput = document.getElementById('color-picker')
@@ -121,6 +132,7 @@ function resetColor() {
 const symbols = ['💙', '🔥', '🌟', '🚀', '🎮', '🎵', '📷', '🧩'];
 let cards = [...symbols, ...symbols];
 let flippedCards = [];
+let matchTimer = null;
 
 function shuffle(array) {
     return array.sort(() => Math.random() - 0.5);
@@ -136,19 +148,32 @@ function createMemoryGame() {
         card.classList.add('card');
         card.dataset.symbol = symbol;
         card.dataset.index = index;
+        card.tabIndex = 0;
+        card.setAttribute('role', 'button');
+        labelCard(card);
         card.addEventListener('click', flipCard);
+        activateWithKeyboard(card);
         grid.appendChild(card);
     });
 }
 
+// Tell screen readers which card this is, and its picture once it is face up
+function labelCard(card) {
+    const picture = card.classList.contains('flipped') ? card.dataset.symbol : 'face down';
+    card.setAttribute('aria-label', `Card ${Number(card.dataset.index) + 1}, ${picture}`);
+}
+
 function flipCard() {
-    if (flippedCards.length < 2 && !this.classList.contains('flipped')) {
-        this.classList.add('flipped');
-        this.innerHTML = this.dataset.symbol;
-        flippedCards.push(this);
-    }
+    // Ignore clicks while two cards are being compared
+    if (flippedCards.length === 2 || this.classList.contains('flipped')) return;
+
+    this.classList.add('flipped');
+    this.innerHTML = this.dataset.symbol;
+    labelCard(this);
+    flippedCards.push(this);
+
     if (flippedCards.length === 2) {
-        setTimeout(checkMatch, 500);
+        matchTimer = setTimeout(checkMatch, 500);
     }
 }
 
@@ -159,11 +184,14 @@ function checkMatch() {
         card2.classList.remove('flipped');
         card1.innerHTML = '';
         card2.innerHTML = '';
+        labelCard(card1);
+        labelCard(card2);
     }
     flippedCards = [];
 }
 
 function resetMemoryGame() {
+    clearTimeout(matchTimer);
     flippedCards = [];
     createMemoryGame();
 }
@@ -171,8 +199,8 @@ function resetMemoryGame() {
 // Audio Visualizer Functions
 function initAudioVisualizer(
     audioSrc = 'public/enoa.mp3',
-    barSelector = '.music-bars',
-    clickTargetSelector = '#visualizer'
+    barSelector = '#visualizer',
+    clickTargetSelector = '.music-bars'
 ) {
     try {
         const clickTarget = document.querySelector(clickTargetSelector);
@@ -224,6 +252,9 @@ function initAudioVisualizer(
         
         if (clickTarget) {
             clickTarget.addEventListener('click', toggleAudio);
+            activateWithKeyboard(clickTarget);
+            audio.addEventListener('play', () => clickTarget.setAttribute('aria-pressed', 'true'));
+            audio.addEventListener('pause', () => clickTarget.setAttribute('aria-pressed', 'false'));
         }
         
         // ✅ Save audio setup globally
@@ -254,10 +285,16 @@ function startAudioVisualizerLoop() {
         const av = window.__audioVisualizer;
         if (!av) return;
         
-        const { analyser, freqData, barSelector } = av;
+        const { audio, analyser, freqData, barSelector } = av;
         const bars = document.querySelectorAll(barSelector);
         
         if (!analyser || !freqData || bars.length === 0) return;
+
+        // Back to full size while the music is paused
+        if (audio.paused) {
+            bars.forEach((bar) => { bar.style.transform = ''; });
+            return;
+        }
         
         analyser.getByteFrequencyData(freqData);
         
@@ -285,7 +322,8 @@ function initLazyProjectVideos() {
         }
         projectVideos.forEach((video) => {
             video.pause();
-            video.preload = 'none';
+            video.preload = 'metadata'; // show the first frame
+            video.controls = true;      // and let the visitor choose to play it
         });
         return;
     }
@@ -339,12 +377,13 @@ function updateMusicBarColor(page) {
 
 // Calendar Update Function
 window.updateCalendarSvgTime = () => {
-    const calendarMonthElement = document.getElementById('calendar-month');
-    const calendarDayElement = document.getElementById('calendar-day');
-    const calendarTimeElement = document.getElementById('calendar-time');
+    // The sidebar icon, plus its copy in the pop-up once that has been opened
+    const calendarMonthElements = document.querySelectorAll('.calendar-month');
+    const calendarDayElements = document.querySelectorAll('.calendar-day');
+    const calendarTimeElements = document.querySelectorAll('.calendar-time');
 
-    if (!calendarMonthElement || !calendarDayElement || !calendarTimeElement) {
-        console.warn("One or more calendar SVG text elements not found. Make sure IDs are correct.");
+    if (!calendarMonthElements.length || !calendarDayElements.length || !calendarTimeElements.length) {
+        console.warn("One or more calendar SVG text elements not found. Make sure class names are correct.");
         return;
     }
 
@@ -367,9 +406,9 @@ window.updateCalendarSvgTime = () => {
     const timeString = `${hours}:${formattedMinutes} ${ampm}`;
 
     // Update the SVG text elements
-    calendarMonthElement.textContent = month;
-    calendarDayElement.textContent = day;
-    calendarTimeElement.textContent = timeString;
+    calendarMonthElements.forEach((el) => { el.textContent = month; });
+    calendarDayElements.forEach((el) => { el.textContent = day; });
+    calendarTimeElements.forEach((el) => { el.textContent = timeString; });
 
     // Log for debugging (optional)
     console.log(`Updated calendar SVG: ${month} ${day}, ${timeString}`);
@@ -388,8 +427,14 @@ window.addEventListener('DOMContentLoaded', () => {
     // Tooltip update for calendar icon
     const calendarTooltip = calendarLink.querySelector('.tooltiptext');
     if (calendarIcon && calendarLink && calendarModal && calendarModalSvg && calendarModalClose) {
+        const closeCalendar = () => {
+            calendarModal.style.display = 'none';
+            calendarLink.focus();
+        };
+
         calendarLink.addEventListener('click', function(e) {
             e.preventDefault();
+            updateCalendarSvgTime();
             // Clone the calendar SVG
             const clone = calendarIcon.cloneNode(true);
             // Clear previous
@@ -400,14 +445,23 @@ window.addEventListener('DOMContentLoaded', () => {
             clone.style.height = '340px';
             clone.style.display = 'block';
             calendarModal.style.display = 'flex';
+            calendarModalClose.focus();
         });
-        calendarModalClose.addEventListener('click', function() {
-            calendarModal.style.display = 'none';
-        });
+        activateWithKeyboard(calendarLink);
+        calendarModalClose.addEventListener('click', closeCalendar);
         // Close modal when clicking outside modal content
         calendarModal.addEventListener('click', function(e) {
             if (e.target === calendarModal) {
-                calendarModal.style.display = 'none';
+                closeCalendar();
+            }
+        });
+        document.addEventListener('keydown', function(e) {
+            if (calendarModal.style.display !== 'flex') return;
+            if (e.key === 'Escape') closeCalendar();
+            // The close button is the only control in the pop-up, so keep Tab on it
+            if (e.key === 'Tab') {
+                e.preventDefault();
+                calendarModalClose.focus();
             }
         });
     }
